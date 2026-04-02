@@ -1,0 +1,44 @@
+version: "3.9"
+
+services:
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --save "" --appendonly no
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: ./api_service
+    ports:
+      - "8000:8000"
+    environment:
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Scale workers horizontally: docker compose up --scale worker=4
+  worker:
+    build:
+      context: ./worker_service
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - MAX_CONCURRENT_TASKS=10
+      - THREAD_POOL_SIZE=4
+      - BATCH_SIZE=5
+      # Each container gets unique name via compose replica index
+      - CONSUMER_NAME=worker-${HOSTNAME:-1}
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: python worker.py
+    deploy:
+      replicas: 2  # start with 2 workers, scale as needed
